@@ -13,7 +13,7 @@ function getSupabaseProjectRef(url: string): string {
   }
 }
 
-/** Decodifica o payload de um JWT (Base64URL) sem verificação de rede. Funciona offline. */
+/** Decodifica o payload de um JWT (Base64URL) sem verificação de rede. */
 function decodeJwtPayload(token: string): Record<string, unknown> | null {
   try {
     const [, payloadB64] = token.split(".");
@@ -28,7 +28,7 @@ function decodeJwtPayload(token: string): Record<string, unknown> | null {
 
 /**
  * Lê o access_token Supabase dos cookies do request.
- * Suporta cookie direto ("sb-xxx-auth-token") e fragmentado ("sb-xxx-auth-token.0", ".1", ...).
+ * Suporta cookie direto ("sb-xxx-auth-token") e fragmentado (".0", ".1", ...).
  */
 function getAccessTokenFromCookies(
   request: NextRequest,
@@ -37,19 +37,16 @@ function getAccessTokenFromCookies(
   const all = request.cookies.getAll();
   const base = `sb-${projectRef}-auth-token`;
 
-  // Cookie direto
   const direct = all.find((c) => c.name === base);
   if (direct) {
     try {
       const parsed = JSON.parse(direct.value);
       if (typeof parsed?.access_token === "string") return parsed.access_token;
     } catch {
-      // Talvez o valor seja o JWT diretamente
       if (direct.value.split(".").length === 3) return direct.value;
     }
   }
 
-  // Cookies fragmentados (.0, .1, ...)
   const chunks = all
     .filter((c) => c.name.startsWith(`${base}.`))
     .sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true }));
@@ -64,10 +61,7 @@ function getAccessTokenFromCookies(
   return null;
 }
 
-/**
- * Lógica de roteamento para usuário autenticado (online ou offline).
- * Retorna o NextResponse adequado (redirect ou supabaseResponse).
- */
+/** Lógica de roteamento para usuário autenticado. */
 function handleAuthenticatedUser(
   request: NextRequest,
   supabaseResponse: NextResponse,
@@ -138,7 +132,6 @@ export async function middleware(request: NextRequest) {
     return supabaseResponse;
   }
 
-  // createServerClient fora do try para ficar acessível no catch (fallback offline)
   const supabase = createServerClient(supabaseUrl, supabaseKey, {
     cookies: {
       getAll() {
@@ -156,78 +149,73 @@ export async function middleware(request: NextRequest) {
     },
   });
 
+  // ── Camada 1: verificação online (getUser faz chamada de rede) ──────────────
+  // Quando offline, getUser() retorna { user: null, error: NetworkError }
+  // sem lançar exceção. Por isso o fallback offline fica FORA do try/catch,
+  // logo abaixo, e é acionado sempre que user === null.
   try {
-    // getUser() verifica o JWT no servidor Supabase e retorna app_metadata atualizado.
-    // Requer internet — no catch há fallback offline.
     const {
       data: { user },
     } = await supabase.auth.getUser();
 
-    if (!user) {
-      if (!isLoginPage && !isPublicAuthPage) {
-        const url = request.nextUrl.clone();
-        url.pathname = "/login";
-        return NextResponse.redirect(url);
-      }
-      return supabaseResponse;
+    if (user) {
+      return handleAuthenticatedUser(
+        request,
+        supabaseResponse,
+        user.app_metadata,
+        pathname,
+        isLoginPage,
+        isPublicAuthPage
+      );
     }
-
-    return handleAuthenticatedUser(
-      request,
-      supabaseResponse,
-      user.app_metadata,
-      pathname,
-      isLoginPage,
-      isPublicAuthPage
-    );
+    // user === null: pode ser "sem sessão" ou erro de rede (offline).
+    // Ambos os casos caem no fallback abaixo.
   } catch {
-    // Erro de rede (offline) — fallback em 2 camadas para sessão em cache
+    // getUser() raramente lança; se lançar, cai no mesmo fallback offline.
+  }
 
-    // 1ª camada: getSession() — lê o JWT do cookie sem rede se o token tem < 1h
-    try {
-      const {
-        data: { session },
-      } = await supabase.auth.getSession();
-      if (session?.user) {
+  // ── Camada 2: getSession() — sem rede se token < 1h ────────────────────────
+  try {
+    const {
+      data: { session },
+    } = await supabase.auth.getSession();
+    if (session?.user) {
+      return handleAuthenticatedUser(
+        request,
+        supabaseResponse,
+        session.user.app_metadata,
+        pathname,
+        isLoginPage,
+        isPublicAuthPage
+      );
+    }
+  } catch {}
+
+  // ── Camada 3: decode manual do JWT no cookie — funciona com token expirado ──
+  // Permite iniciar o app offline até ~60 dias após o último login online.
+  try {
+    const projectRef = getSupabaseProjectRef(supabaseUrl);
+    const accessToken = getAccessTokenFromCookies(request, projectRef);
+    if (accessToken) {
+      const claims = decodeJwtPayload(accessToken);
+      if (claims?.sub) {
         return handleAuthenticatedUser(
           request,
           supabaseResponse,
-          session.user.app_metadata,
+          (claims.app_metadata as Record<string, unknown>) ?? {},
           pathname,
           isLoginPage,
           isPublicAuthPage
         );
       }
-    } catch {}
-
-    // 2ª camada: decodifica o access_token JWT do cookie diretamente,
-    // sem verificação de rede e sem exigir que o token esteja válido.
-    // Permite iniciar o app offline mesmo com token expirado (enquanto o
-    // refresh_token ainda existir, i.e., dentro de ~60 dias após o último login).
-    try {
-      const projectRef = getSupabaseProjectRef(supabaseUrl);
-      const accessToken = getAccessTokenFromCookies(request, projectRef);
-      if (accessToken) {
-        const claims = decodeJwtPayload(accessToken);
-        if (claims?.sub) {
-          return handleAuthenticatedUser(
-            request,
-            supabaseResponse,
-            (claims.app_metadata as Record<string, unknown>) ?? {},
-            pathname,
-            isLoginPage,
-            isPublicAuthPage
-          );
-        }
-      }
-    } catch {}
-
-    // Nenhum fallback funcionou — redireciona para login
-    if (!isLoginPage && !isPublicAuthPage) {
-      const url = request.nextUrl.clone();
-      url.pathname = "/login";
-      return NextResponse.redirect(url);
     }
+  } catch {}
+
+  // ── Nenhuma sessão encontrada ───────────────────────────────────────────────
+  if (!isLoginPage && !isPublicAuthPage) {
+    const url = request.nextUrl.clone();
+    url.pathname = "/login";
+    return NextResponse.redirect(url);
   }
 
   return supabaseResponse;

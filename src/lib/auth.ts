@@ -28,7 +28,7 @@ function decodeJwtPayload(token: string): Record<string, unknown> | null {
 }
 
 /**
- * Lê o access_token Supabase dos cookies do Next.js.
+ * Lê o access_token Supabase dos cookies do Next.js (Server Component context).
  * Fallback offline: funciona mesmo com token expirado.
  */
 async function readAccessTokenFromCookies(): Promise<string | null> {
@@ -42,70 +42,81 @@ async function readAccessTokenFromCookies(): Promise<string | null> {
     return null;
   }
 
-  const cookieStore = await cookies();
-  const base = `sb-${projectRef}-auth-token`;
+  try {
+    const cookieStore = await cookies();
+    const base = `sb-${projectRef}-auth-token`;
 
-  // Cookie direto
-  const direct = cookieStore.get(base);
-  if (direct) {
-    try {
-      const parsed = JSON.parse(direct.value);
-      if (typeof parsed?.access_token === "string") return parsed.access_token;
-    } catch {
-      if (direct.value.split(".").length === 3) return direct.value;
+    const direct = cookieStore.get(base);
+    if (direct) {
+      try {
+        const parsed = JSON.parse(direct.value);
+        if (typeof parsed?.access_token === "string") return parsed.access_token;
+      } catch {
+        if (direct.value.split(".").length === 3) return direct.value;
+      }
     }
-  }
 
-  // Cookies fragmentados (.0, .1, ...)
-  const all = cookieStore.getAll();
-  const chunks = all
-    .filter((c) => c.name.startsWith(`${base}.`))
-    .sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true }));
-  if (chunks.length > 0) {
-    try {
-      const combined = chunks.map((c) => c.value).join("");
-      const parsed = JSON.parse(combined);
-      if (typeof parsed?.access_token === "string") return parsed.access_token;
-    } catch {}
-  }
+    const all = cookieStore.getAll();
+    const chunks = all
+      .filter((c) => c.name.startsWith(`${base}.`))
+      .sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true }));
+    if (chunks.length > 0) {
+      try {
+        const combined = chunks.map((c) => c.value).join("");
+        const parsed = JSON.parse(combined);
+        if (typeof parsed?.access_token === "string") return parsed.access_token;
+      } catch {}
+    }
+  } catch {}
 
   return null;
 }
 
 /**
  * Fetches the current user and their ERP role.
- * Uses getSession() (cookie-only, no network) since middleware already verified the JWT.
- * Falls back to JWT decode from cookies when offline and session cannot be refreshed.
+ *
+ * Camada 1: getSession() — lê JWT do cookie sem rede (funciona se token < 1h).
+ * Camada 2: decode manual do JWT do cookie — funciona com token expirado
+ *           (até ~60 dias após o último login online).
+ *
  * Wrapped in React cache() so multiple calls within the same request are deduplicated.
  */
 export const requireAuth = cache(async (): Promise<{ userId: string; role: ERPRole }> => {
   const supabase = await createClient();
-  const {
-    data: { session },
-  } = await supabase.auth.getSession();
 
-  if (!session) {
-    // Fallback offline: decodifica JWT do cookie diretamente,
-    // sem depender de refresh de rede. Permite usar o app offline
-    // mesmo com o access_token expirado (desde que o cookie ainda exista).
-    const accessToken = await readAccessTokenFromCookies();
-    if (accessToken) {
-      const claims = decodeJwtPayload(accessToken);
-      if (claims?.sub) {
-        const role = extractRole((claims.app_metadata as Record<string, unknown>) ?? {});
-        if (role) return { userId: claims.sub as string, role };
+  // Camada 1: getSession() sem rede se token fresco
+  let session = null;
+  try {
+    const { data } = await supabase.auth.getSession();
+    session = data.session;
+  } catch {}
+
+  if (session?.user) {
+    const role = extractRole(session.user.app_metadata);
+    if (role) {
+      if (role !== "admin" && role !== "operador") {
+        // Sem papel ERP válido — tenta sign out se online
+        try { await supabase.auth.signOut(); } catch {}
+        redirect("/login?error=unauthorized");
       }
+      return { userId: session.user.id, role };
     }
-    redirect("/login");
-  }
-
-  const role = extractRole(session.user.app_metadata);
-  if (!role) {
-    await supabase.auth.signOut();
+    // Papel inválido
+    try { await supabase.auth.signOut(); } catch {}
     redirect("/login?error=unauthorized");
   }
 
-  return { userId: session.user.id, role };
+  // Camada 2: decode manual do JWT do cookie (offline / token expirado)
+  const accessToken = await readAccessTokenFromCookies();
+  if (accessToken) {
+    const claims = decodeJwtPayload(accessToken);
+    if (claims?.sub) {
+      const role = extractRole((claims.app_metadata as Record<string, unknown>) ?? {});
+      if (role) return { userId: claims.sub as string, role };
+    }
+  }
+
+  redirect("/login");
 });
 
 /** Like requireAuth but also demands admin role. */
