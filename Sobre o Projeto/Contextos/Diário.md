@@ -10,7 +10,7 @@
 
 - **Estágio:** Sistema em produção. Todos os módulos da Fase 1 implementados e funcionando. Fase 1+ em andamento.
 - **Distribuição:** App desktop Windows (instalador `.exe` via GitHub Releases, auto-update com `electron-updater`)
-- **Última atividade:** 2026-11-21 — Padronização de estilo de todas as telas + botões Voltar + gerenciamento de usuários (v0.5.19).
+- **Última atividade:** 2026-11-28 — Cache local para inicialização offline (v0.6.1).
 - **Situação geral:** Sistema operacional. Migrations aplicadas no Supabase. Cloudinary integrado. Upload de imagens nas OS funcionando. Autenticação por `app_metadata.erp_role`. Banco de dados compartilhado com o site — colunas corretas: `is_active`, `stock`. Imagens em tabela separada `product_images(id, product_id, url, alt, is_primary, position)`.
 - **Próxima etapa:** Fase 2 — relatórios avançados por período, lucratividade, NF-e.
 
@@ -18,8 +18,23 @@
 
 ## 2. Última atualização
 
+- **Data:** 2026-11-28
+- **Versão:** v0.6.1
+- **Atividade:** Suporte a inicialização offline via cache de sessão em cookie.
+- **Resultado:**
+  - **`src/middleware.ts`** — adicionado fallback offline em duas camadas:
+    1. `getSession()` — decodifica JWT do cookie sem rede (funciona se token < 1h).
+    2. Decodificação manual do JWT do cookie — funciona com token expirado (até ~60 dias). Lógica de roteamento (`handleAuthenticatedUser`) extraída para evitar duplicação.
+  - **`src/lib/auth.ts`** — `requireAuth()` recebe o mesmo fallback: se `getSession()` retorna null (refresh offline falhou), decodifica o JWT do cookie diretamente. Adicionados `decodeJwtPayload` e `readAccessTokenFromCookies` como helpers internos.
+  - **Comportamento esperado:** é possível iniciar o programa sem internet desde que o usuário tenha feito login ao menos uma vez nos últimos ~60 dias. O login em si continua exigindo internet (Supabase).
+- **SQL necessária:** Nenhuma.
+
+---
+
+### 2026-11-21 — Padronização de estilo + botões Voltar + usuários (v0.6.0)
+
 - **Data:** 2026-11-21
-- **Versão:** v0.5.19
+- **Versão:** v0.6.0
 - **Atividade:** Padronização de estilo de todas as telas, botões "← Voltar" em subpáginas, correção de cores hardcoded, e gerenciamento de usuários expandido.
 - **Resultado:**
   - **Padronização de estilo (apenas CSS/classes — zero mudança de lógica):**

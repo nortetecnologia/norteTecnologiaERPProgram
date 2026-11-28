@@ -1,4 +1,5 @@
 import { cache } from "react";
+import { cookies } from "next/headers";
 import { createClient } from "./supabase/server";
 import { createAdminClient } from "./supabase/admin";
 import { redirect } from "next/navigation";
@@ -13,9 +14,68 @@ export function extractRole(appMetadata: Record<string, unknown> | null | undefi
   return null;
 }
 
+/** Decodifica o payload de um JWT (Base64URL) sem verificação de rede. */
+function decodeJwtPayload(token: string): Record<string, unknown> | null {
+  try {
+    const [, payloadB64] = token.split(".");
+    if (!payloadB64) return null;
+    let b64 = payloadB64.replace(/-/g, "+").replace(/_/g, "/");
+    while (b64.length % 4 !== 0) b64 += "=";
+    return JSON.parse(atob(b64));
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Lê o access_token Supabase dos cookies do Next.js.
+ * Fallback offline: funciona mesmo com token expirado.
+ */
+async function readAccessTokenFromCookies(): Promise<string | null> {
+  const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL;
+  if (!supabaseUrl) return null;
+
+  let projectRef: string;
+  try {
+    projectRef = new URL(supabaseUrl).hostname.split(".")[0];
+  } catch {
+    return null;
+  }
+
+  const cookieStore = await cookies();
+  const base = `sb-${projectRef}-auth-token`;
+
+  // Cookie direto
+  const direct = cookieStore.get(base);
+  if (direct) {
+    try {
+      const parsed = JSON.parse(direct.value);
+      if (typeof parsed?.access_token === "string") return parsed.access_token;
+    } catch {
+      if (direct.value.split(".").length === 3) return direct.value;
+    }
+  }
+
+  // Cookies fragmentados (.0, .1, ...)
+  const all = cookieStore.getAll();
+  const chunks = all
+    .filter((c) => c.name.startsWith(`${base}.`))
+    .sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true }));
+  if (chunks.length > 0) {
+    try {
+      const combined = chunks.map((c) => c.value).join("");
+      const parsed = JSON.parse(combined);
+      if (typeof parsed?.access_token === "string") return parsed.access_token;
+    } catch {}
+  }
+
+  return null;
+}
+
 /**
  * Fetches the current user and their ERP role.
  * Uses getSession() (cookie-only, no network) since middleware already verified the JWT.
+ * Falls back to JWT decode from cookies when offline and session cannot be refreshed.
  * Wrapped in React cache() so multiple calls within the same request are deduplicated.
  */
 export const requireAuth = cache(async (): Promise<{ userId: string; role: ERPRole }> => {
@@ -24,7 +84,20 @@ export const requireAuth = cache(async (): Promise<{ userId: string; role: ERPRo
     data: { session },
   } = await supabase.auth.getSession();
 
-  if (!session) redirect("/login");
+  if (!session) {
+    // Fallback offline: decodifica JWT do cookie diretamente,
+    // sem depender de refresh de rede. Permite usar o app offline
+    // mesmo com o access_token expirado (desde que o cookie ainda exista).
+    const accessToken = await readAccessTokenFromCookies();
+    if (accessToken) {
+      const claims = decodeJwtPayload(accessToken);
+      if (claims?.sub) {
+        const role = extractRole((claims.app_metadata as Record<string, unknown>) ?? {});
+        if (role) return { userId: claims.sub as string, role };
+      }
+    }
+    redirect("/login");
+  }
 
   const role = extractRole(session.user.app_metadata);
   if (!role) {
