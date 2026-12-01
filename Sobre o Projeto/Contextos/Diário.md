@@ -10,23 +10,38 @@
 
 - **Estágio:** Sistema em produção. Todos os módulos da Fase 1 implementados e funcionando. Fase 1+ em andamento.
 - **Distribuição:** App desktop Windows (instalador `.exe` via GitHub Releases, auto-update com `electron-updater`)
-- **Última atividade:** 2026-11-28 — Cache local para inicialização offline (v0.6.1).
-- **Situação geral:** Sistema operacional. Migrations aplicadas no Supabase. Cloudinary integrado. Upload de imagens nas OS funcionando. Autenticação por `app_metadata.erp_role`. Banco de dados compartilhado com o site — colunas corretas: `is_active`, `stock`. Imagens em tabela separada `product_images(id, product_id, url, alt, is_primary, position)`.
-- **Próxima etapa:** Fase 2 — relatórios avançados por período, lucratividade, NF-e.
+- **Última atividade:** 2026-12-01 — Correção de bug no fallback offline (v0.6.2) + auditoria técnica completa.
+- **Situação geral:** Sistema operacional. Migrations aplicadas no Supabase. Cloudinary integrado. Upload de imagens nas OS funcionando. Autenticação por `app_metadata.erp_role`. Banco de dados compartilhado com o site — colunas corretas: `is_active`, `stock`. Imagens em tabela separada `product_images(id, product_id, url, alt, is_primary, position)`. Inicialização offline funcional (login sem rede por até ~60 dias).
+- **Próxima etapa:** Fase 2 — corrigir 3 bugs offline identificados na auditoria; depois: custo de aquisição, contas a receber, fluxo de caixa.
+- **Bugs conhecidos (auditoria 2026-12-01):**
+  1. `relatorios/page.tsx` usa `getUser()` em vez de `requireAuth()` → relatórios inacessíveis offline.
+  2. `os/actions.ts:offlineDelete("erp_service_order_items", id)` apaga pelo ID errado → itens duplicados ao editar OS offline.
+  3. `getCachedPaymentMethods` e `getCachedActiveEmployees` sem fallback offline → PDV offline sem formas de pagamento e funcionários.
 
 ---
 
 ## 2. Última atualização
 
-- **Data:** 2026-11-28
-- **Versão:** v0.6.1
-- **Atividade:** Suporte a inicialização offline via cache de sessão em cookie.
+- **Data:** 2026-12-01
+- **Versão:** v0.6.2
+- **Atividade:** Correção crítica do fallback offline — `getUser()` retorna `null` sem lançar exceção quando offline.
 - **Resultado:**
-  - **`src/middleware.ts`** — adicionado fallback offline em duas camadas:
-    1. `getSession()` — decodifica JWT do cookie sem rede (funciona se token < 1h).
-    2. Decodificação manual do JWT do cookie — funciona com token expirado (até ~60 dias). Lógica de roteamento (`handleAuthenticatedUser`) extraída para evitar duplicação.
-  - **`src/lib/auth.ts`** — `requireAuth()` recebe o mesmo fallback: se `getSession()` retorna null (refresh offline falhou), decodifica o JWT do cookie diretamente. Adicionados `decodeJwtPayload` e `readAccessTokenFromCookies` como helpers internos.
-  - **Comportamento esperado:** é possível iniciar o programa sem internet desde que o usuário tenha feito login ao menos uma vez nos últimos ~60 dias. O login em si continua exigindo internet (Supabase).
+  - **`src/middleware.ts`** — reestruturado para 3 camadas **fora** do try/catch:
+    1. `getUser()` — verificação online (Camada 1, dentro de try).
+    2. `getSession()` — decodifica JWT do cookie sem rede se token < 1h (Camada 2).
+    3. Decode manual do JWT no cookie — funciona com token expirado por até ~60 dias (Camada 3).
+    - **Motivo da mudança vs v0.6.1:** `getUser()` offline retorna `{user: null, error: NetworkError}` sem lançar — o catch da v0.6.1 nunca executava. As camadas 2 e 3 agora ficam fora do try/catch e executam sempre que `user === null`.
+  - **`src/lib/auth.ts`** — `requireAuth()` recebe a mesma correção: fallback JWT decode fora do catch de `getSession()`.
+  - **Comportamento:** inicialização offline funcional confirmada. Login ainda exige internet.
+- **SQL necessária:** Nenhuma.
+
+---
+
+### 2026-11-28 — Cache local para inicialização offline (v0.6.1) *(substituído por v0.6.2)*
+
+- **Versão:** v0.6.1 *(lógica de fallback offline — implementação inicial, continha bug — ver v0.6.2)*
+- **Atividade:** Suporte a inicialização offline via cache de sessão em cookie.
+- **Resultado:** Fallback em 2 camadas adicionado ao `middleware.ts` e `auth.ts`. Bug: fallback estava dentro do `catch` que nunca executava offline. Corrigido na v0.6.2.
 - **SQL necessária:** Nenhuma.
 
 ---
