@@ -293,8 +293,18 @@ export const getCachedPDVProducts = () => {
   )();
 };
 
-export const getCachedPaymentMethods = () =>
-  unstable_cache(
+export const getCachedPaymentMethods = () => {
+  if (shouldUseLocalData()) {
+    const d = readOfflineData();
+    const rows = (d["payment_methods"] ?? []) as any[];
+    return Promise.resolve(
+      rows
+        .filter((m: any) => m.is_active)
+        .sort((a: any, b: any) => (a.position ?? 0) - (b.position ?? 0))
+        .map((m: any) => ({ name: m.name, label: m.label }))
+    );
+  }
+  return unstable_cache(
     async () => {
       const supabase = createAdminClient();
       const { data } = await supabase
@@ -307,9 +317,20 @@ export const getCachedPaymentMethods = () =>
     ["payment-methods"],
     { revalidate: 600, tags: ["payment-methods"] }
   )();
+};
 
-export const getCachedActiveEmployees = () =>
-  unstable_cache(
+export const getCachedActiveEmployees = () => {
+  if (shouldUseLocalData()) {
+    const d = readOfflineData();
+    const rows = (d["erp_employees"] ?? []) as any[];
+    return Promise.resolve(
+      rows
+        .filter((e: any) => e.is_active)
+        .sort((a: any, b: any) => a.name?.localeCompare(b.name))
+        .map((e: any) => ({ id: e.id, name: e.name }))
+    );
+  }
+  return unstable_cache(
     async () => {
       const supabase = createAdminClient();
       const { data } = await supabase
@@ -322,6 +343,7 @@ export const getCachedActiveEmployees = () =>
     ["active-employees"],
     { revalidate: TTL, tags: ["employees"] }
   )();
+};
 
 // ── Funcionários ──────────────────────────────────────────────────────────────
 

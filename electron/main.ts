@@ -175,6 +175,12 @@ app.whenReady().then(async () => {
 
   ipcMain.handle("offline:go", async () => {
     try {
+      // Envia operações pendentes ao Supabase antes de baixar o estado atual.
+      // Ignora erros (ex.: já sem internet) — o dump segue mesmo assim.
+      if (syncEngine) {
+        try { await syncEngine.pushNow(); } catch {}
+      }
+      // Baixa todas as tabelas (incluindo payment_methods e erp_employees)
       const { dumpForOffline } = await import("./dump");
       const result = await dumpForOffline(userDataPath);
       if (!result.success) return result;

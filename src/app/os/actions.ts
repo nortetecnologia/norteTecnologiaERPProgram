@@ -1,7 +1,7 @@
 "use server";
 
 import { markLocalDataStale, isOfflineMode } from "@/lib/offline";
-import { offlineInsert, offlineUpdate, offlineDelete } from "@/lib/offline-queue";
+import { offlineInsert, offlineUpdate, offlineDelete, offlineDeleteWhere } from "@/lib/offline-queue";
 
 import { revalidatePath, revalidateTag } from "next/cache";
 import { redirect } from "next/navigation";
@@ -136,7 +136,7 @@ export async function updateServiceOrder(id: string, _prevState: unknown, formDa
 
   if (isOfflineMode()) {
     offlineUpdate("erp_service_orders", id, osFields);
-    offlineDelete("erp_service_order_items", id);
+    offlineDeleteWhere("erp_service_order_items", "service_order_id", id);
     for (const item of rawItems) {
       offlineInsert("erp_service_order_items", { ...item, service_order_id: id });
     }

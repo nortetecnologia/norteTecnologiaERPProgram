@@ -90,6 +90,21 @@ export function offlineDelete(table: string, recordId: string) {
   appendOp({ id: randomUUID(), table, operation: "DELETE", record_id: recordId, payload: null, created_at: new Date().toISOString() });
 }
 
+// Deleta todas as linhas onde field === value. Útil para remover filhos por FK
+// (ex.: todos os itens de uma OS antes de reinserí-los na edição offline).
+export function offlineDeleteWhere(table: string, field: string, value: string) {
+  const data = readData();
+  const rows = (data.tables[table] ?? []) as Record<string, unknown>[];
+  const toDelete = rows.filter((r) => r[field] === value);
+  if (toDelete.length === 0) return;
+  data.tables[table] = rows.filter((r) => r[field] !== value);
+  writeData(data.tables);
+  const now = new Date().toISOString();
+  for (const row of toDelete) {
+    appendOp({ id: randomUUID(), table, operation: "DELETE", record_id: row.id as string, payload: null, created_at: now });
+  }
+}
+
 // Lê o estoque atual de um produto a partir do cache local (para baixa offline)
 export function getLocalProductStock(productId: string): number | null {
   const data = readData();

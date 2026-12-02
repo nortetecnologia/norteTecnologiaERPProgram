@@ -14,14 +14,18 @@ export interface SyncStatus {
   syncing: boolean;
 }
 
-// Todas as tabelas ERP para espelhar localmente
+// Todas as tabelas ERP para espelhar localmente (deve espelhar ERP_TABLES do dump.ts)
 const SYNC_TABLES = [
   "store_settings",
   "categories",
+  "subcategories",
   "products",
   "product_images",
   "payment_methods",
   "erp_customers",
+  "erp_employees",
+  "erp_roles",
+  "erp_employee_roles",
   "erp_pdv_sales",
   "erp_pdv_sale_items",
   "erp_pdv_sale_payments",

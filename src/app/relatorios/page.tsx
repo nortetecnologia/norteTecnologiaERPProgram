@@ -1,7 +1,7 @@
 import { redirect } from "next/navigation";
 import Link from "next/link";
 import AppLayout from "@/components/layout/AppLayout";
-import { createClient } from "@/lib/supabase/server";
+import { requireAuth } from "@/lib/auth";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { formatCurrency } from "@/lib/utils";
 import { OS_STATUS_LABELS, OS_STATUS_COLORS } from "@/types";
@@ -68,9 +68,7 @@ export default async function RelatoriosPage({
     detalhes?: string;
   }>;
 }) {
-  const anonClient = await createClient();
-  const { data: { user } } = await anonClient.auth.getUser();
-  if (!user) redirect("/login");
+  await requireAuth();
 
   const params = await searchParams;
   const aba = params.aba === "os" ? "os" : "vendas";
