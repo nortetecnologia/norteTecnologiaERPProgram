@@ -14,10 +14,17 @@ export default async function ProdutosPage({
   const { products: rawProducts, categories: rawCategories } = await getCachedProductsWithDetails();
 
   const products: ProductData[] = rawProducts.map((p: any) => {
+    const sortedImgs = [...(p.product_images ?? [])].sort(
+      (a: any, b: any) => (a.position ?? 999) - (b.position ?? 999)
+    );
     const primaryImg =
-      p.product_images?.find((i: any) => i.is_primary)?.url ??
-      p.product_images?.[0]?.url ??
+      sortedImgs.find((i: any) => i.is_primary)?.url ??
+      sortedImgs[0]?.url ??
       null;
+    const extraImgs = sortedImgs
+      .filter((i: any) => !i.is_primary)
+      .slice(0, 2)
+      .map((i: any) => i.url as string);
     return {
       id: p.id,
       name: p.name,
@@ -34,6 +41,7 @@ export default async function ProdutosPage({
       is_active: p.is_active ?? true,
       product_type: (p.product_type ?? "product") as "product" | "service",
       primary_image_url: primaryImg,
+      extra_image_urls: extraImgs,
       category_name: p.categories?.name ?? null,
       subcategory_name: p.subcategories?.name ?? null,
     };

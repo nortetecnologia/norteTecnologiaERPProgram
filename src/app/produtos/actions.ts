@@ -1,7 +1,7 @@
 "use server";
 
 import { markLocalDataStale, isOfflineMode } from "@/lib/offline";
-import { offlineInsert, offlineUpdate, offlineDelete } from "@/lib/offline-queue";
+import { offlineInsert, offlineUpdate, offlineDelete, offlineDeleteWhere } from "@/lib/offline-queue";
 
 import { revalidatePath, revalidateTag } from "next/cache";
 import { redirect } from "next/navigation";
@@ -54,18 +54,31 @@ function buildProductPayload(formData: FormData, name: string): Record<string, u
   };
 }
 
-async function saveImage(supabase: ReturnType<typeof createAdminClient>, productId: string, imageUrl: string | null, name: string) {
-  if (imageUrl === null) return;
-  await supabase.from("product_images").delete().eq("product_id", productId).eq("is_primary", true);
-  if (imageUrl) {
-    await supabase.from("product_images").insert({
-      product_id: productId,
-      url: imageUrl,
-      alt: name,
-      is_primary: true,
-      position: 0,
-    });
+async function saveImages(
+  supabase: ReturnType<typeof createAdminClient>,
+  productId: string,
+  imageUrls: (string | null)[],
+  name: string
+) {
+  await supabase.from("product_images").delete().eq("product_id", productId);
+  const inserts = imageUrls
+    .map((url, i) => ({ url, position: i }))
+    .filter(({ url }) => !!url);
+  if (inserts.length > 0) {
+    await supabase.from("product_images").insert(
+      inserts.map(({ url, position }) => ({
+        product_id: productId,
+        url,
+        alt: name,
+        is_primary: position === 0,
+        position,
+      }))
+    );
   }
+}
+
+function readImageUrls(formData: FormData): (string | null)[] {
+  return [0, 1, 2].map((i) => (formData.get(`image_url_${i}`) as string)?.trim() || null);
 }
 
 export async function createProduto(formData: FormData): Promise<{ error?: string }> {
@@ -73,21 +86,23 @@ export async function createProduto(formData: FormData): Promise<{ error?: strin
   const name = (formData.get("name") as string)?.trim();
   if (!name) return { error: "Nome é obrigatório." };
 
-  const imageUrl = (formData.get("image_url") as string)?.trim() || null;
+  const imageUrls = readImageUrls(formData);
   const payload = buildProductPayload(formData, name);
   payload.slug = slugify(name) + "-" + Date.now();
 
   if (isOfflineMode()) {
     const productId = offlineInsert("products", payload);
-    if (imageUrl && productId) {
-      offlineInsert("product_images", {
-        product_id: productId,
-        url: imageUrl,
-        alt: name,
-        is_primary: true,
-        position: 0,
-      });
-    }
+    imageUrls.forEach((url, i) => {
+      if (url && productId) {
+        offlineInsert("product_images", {
+          product_id: productId,
+          url,
+          alt: name,
+          is_primary: i === 0,
+          position: i,
+        });
+      }
+    });
     revalidatePath("/produtos");
     revalidatePath("/pdv");
     revalidateTag("products");
@@ -99,8 +114,8 @@ export async function createProduto(formData: FormData): Promise<{ error?: strin
   const { data, error } = await supabase.from("products").insert(payload).select("id").single();
   if (error) return { error: error.message };
 
-  if (imageUrl !== null) {
-    await saveImage(supabase, data.id, imageUrl, name);
+  if (imageUrls.some((u) => u !== null)) {
+    await saveImages(supabase, data.id, imageUrls, name);
   }
 
   revalidatePath("/produtos");
@@ -115,20 +130,23 @@ export async function updateProduto(id: string, formData: FormData): Promise<{ e
   const name = (formData.get("name") as string)?.trim();
   if (!name) return { error: "Nome é obrigatório." };
 
-  const imageUrl = (formData.get("image_url") as string)?.trim() ?? null;
+  const imageUrls = readImageUrls(formData);
   const payload = buildProductPayload(formData, name);
 
   if (isOfflineMode()) {
     offlineUpdate("products", id, payload);
-    if (imageUrl !== undefined) {
-      offlineInsert("product_images", {
-        product_id: id,
-        url: imageUrl,
-        alt: name,
-        is_primary: true,
-        position: 0,
-      });
-    }
+    offlineDeleteWhere("product_images", "product_id", id);
+    imageUrls.forEach((url, i) => {
+      if (url) {
+        offlineInsert("product_images", {
+          product_id: id,
+          url,
+          alt: name,
+          is_primary: i === 0,
+          position: i,
+        });
+      }
+    });
     revalidatePath("/produtos");
     revalidatePath("/pdv");
     revalidateTag("products");
@@ -140,9 +158,7 @@ export async function updateProduto(id: string, formData: FormData): Promise<{ e
   const { error } = await supabase.from("products").update(payload).eq("id", id);
   if (error) return { error: error.message };
 
-  if (imageUrl !== null) {
-    await saveImage(supabase, id, imageUrl || null, name);
-  }
+  await saveImages(supabase, id, imageUrls, name);
 
   revalidatePath("/produtos");
   revalidatePath("/pdv");

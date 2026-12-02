@@ -10,17 +10,41 @@
 
 - **Estágio:** Sistema em produção. Todos os módulos da Fase 1 implementados e funcionando. Fase 1+ em andamento.
 - **Distribuição:** App desktop Windows (instalador `.exe` via GitHub Releases, auto-update com `electron-updater`)
-- **Última atividade:** 2026-12-01 — Correção de bug no fallback offline (v0.6.2) + auditoria técnica completa.
-- **Situação geral:** Sistema operacional. Migrations aplicadas no Supabase. Cloudinary integrado. Upload de imagens nas OS funcionando. Autenticação por `app_metadata.erp_role`. Banco de dados compartilhado com o site — colunas corretas: `is_active`, `stock`. Imagens em tabela separada `product_images(id, product_id, url, alt, is_primary, position)`. Inicialização offline funcional (login sem rede por até ~60 dias).
-- **Próxima etapa:** Fase 2 — corrigir 3 bugs offline identificados na auditoria; depois: custo de aquisição, contas a receber, fluxo de caixa.
-- **Bugs conhecidos (auditoria 2026-12-01):**
-  1. `relatorios/page.tsx` usa `getUser()` em vez de `requireAuth()` → relatórios inacessíveis offline.
-  2. `os/actions.ts:offlineDelete("erp_service_order_items", id)` apaga pelo ID errado → itens duplicados ao editar OS offline.
-  3. `getCachedPaymentMethods` e `getCachedActiveEmployees` sem fallback offline → PDV offline sem formas de pagamento e funcionários.
+- **Última atividade:** 2026-12-02 — Galeria de até 3 imagens por produto no formulário ERP (v0.6.5).
+- **Situação geral:** Sistema operacional. Migrations aplicadas no Supabase. Cloudinary integrado. Upload de imagens nas OS funcionando. Autenticação por `app_metadata.erp_role`. Banco de dados compartilhado com o site — colunas corretas: `is_active`, `stock`. Imagens em tabela separada `product_images(id, product_id, url, alt, is_primary, position)`. Inicialização offline funcional (login sem rede por até ~60 dias). 4 bugs offline corrigidos na v0.6.4. Formulário de produtos suporta até 3 imagens (v0.6.5).
+- **Próxima etapa:** Custo de aquisição, contas a receber, fluxo de caixa.
+- **Bugs conhecidos:** Nenhum registrado.
 
 ---
 
 ## 2. Última atualização
+
+- **Data:** 2026-12-02
+- **Versão:** v0.6.5
+- **Atividade:** Galeria de até 3 imagens por produto no formulário ERP + correções offline (v0.6.4).
+- **Resultado:**
+  - **`src/app/produtos/ProdutosClient.tsx`** — formulário agora exibe 3 slots de imagem em grid lado a lado. Estado refatorado: `imageUrl` → `imageUrls: string[]`, `uploadState` → `uploadStates[]`, `uploadError` → `uploadErrors[]`. Cada slot tem thumbnail, botão de upload e campo URL independentes.
+  - **`src/app/produtos/actions.ts`** — `saveImage` substituída por `saveImages` que apaga todas as imagens do produto e reinsere até 3 (posição 0 = principal). `createProduto` e `updateProduto` leem `image_url_0`, `image_url_1`, `image_url_2`. Modo offline usa `offlineDeleteWhere("product_images", "product_id", id)` antes de reinserir.
+  - **`src/app/produtos/page.tsx`** — `ProductData` recebe `extra_image_urls: string[]` com as imagens de posição 1 e 2 para pré-popular o formulário na edição.
+  - **`ProdutosClient.tsx:ProductData`** — interface expandida com `extra_image_urls: string[]`.
+- **SQL necessária:** Nenhuma — `product_images` já suporta múltiplas imagens por produto.
+
+---
+
+### 2026-12-02 — 4 Bugs offline corrigidos (v0.6.4)
+
+- **Versão:** v0.6.4
+- **Atividade:** Correção de 4 bugs offline identificados na auditoria de 2026-12-01.
+- **Resultado:**
+  - **Fix 1:** `relatorios/page.tsx` substituiu `createClient().auth.getUser()` por `requireAuth()`.
+  - **Fix 2:** `offlineDeleteWhere("erp_service_order_items", "service_order_id", id)` corrigiu deleção errada de itens de OS offline.
+  - **Fix 3:** `getCachedPaymentMethods` e `getCachedActiveEmployees` receberam fallback `shouldUseLocalData()` lendo `offline_data.json`.
+  - **Fix 4:** `SYNC_TABLES` alinhado com `ERP_TABLES`; `offline:go` chama `pushNow()` antes do dump.
+- **SQL necessária:** Nenhuma.
+
+---
+
+### 2026-12-01 — Correção do fallback offline (v0.6.2)
 
 - **Data:** 2026-12-01
 - **Versão:** v0.6.2
